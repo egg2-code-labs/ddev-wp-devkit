@@ -317,8 +317,17 @@ cmd_golive() {
   local prod_url="${1%/}" reassign="${2:-}"
   local user="${WPDEV_ADMIN_USER:-devadmin}"
   [ -n "${prod_url}" ] && [[ "${reassign}" =~ ^[0-9]+$ ]] || die "Usage: wpdev golive <production-url> <user-id>"
+  case "${prod_url}" in
+    http://*|https://*) ;;
+    *) prod_url="https://${prod_url}" ;; # bare host: assume https
+  esac
   local p
   p="$(detect_prefix)"
+
+  # Validate both URLs before touching any data.
+  read -r _ old_host old_path <<< "$(parse_url "${NEW_URL}")"
+  read -r new_scheme new_host new_path <<< "$(parse_url "${prod_url}")"
+  [ -n "${new_host}" ] || die "Could not parse '${prod_url}'."
 
   info "Copying database to 'golive' ..."
   mysql -uroot -proot -e "DROP DATABASE IF EXISTS golive; CREATE DATABASE golive; GRANT ALL ON golive.* TO 'db'@'%';"
@@ -354,9 +363,6 @@ cmd_golive() {
     info "Deleted '${user}'."
   fi
 
-  read -r _ old_host old_path <<< "$(parse_url "${NEW_URL}")"
-  read -r new_scheme new_host new_path <<< "$(parse_url "${prod_url}")"
-  [ -n "${new_host}" ] || die "Could not parse '${prod_url}'."
   info "Rewriting ${NEW_URL} -> ${prod_url} ..."
   local skip="${WPDEV_SR_SKIP_TABLES:-*statistics*,*wfhits,*wffilemods,*wfknownfilelist,*wflivetraffichuman,*itsec_logs,*actionscheduler_logs}"
   local -a pairs=(
