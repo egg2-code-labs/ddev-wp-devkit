@@ -233,7 +233,7 @@ golive_checks() {
   run ddev wpdev golive "ftp://example.test" 1
   assert_failure
   assert_output --partial "Unsupported scheme"
-  run ddev wpdev golive "foo bar" 1
+  run ddev wpdev golive intranet 1
   assert_failure
   assert_output --partial "Could not parse"
   run golive_db_exists
@@ -262,7 +262,7 @@ golive_checks() {
   assert_output --partial "Go-live database:"
   run golive_db_exists
   assert_failure
-  run ddev dbsync golive "foo bar" 1
+  run ddev dbsync golive intranet 1
   assert_failure
   assert_output --partial "Go-live preparation failed"
   run golive_db_exists
