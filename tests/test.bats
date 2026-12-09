@@ -228,6 +228,61 @@ PHP
   assert_output --regexp '[0-9a-f]{32}'
 }
 
+golive_db_exists() {
+  [ -n "$(ddev mysql -N -B -e "SHOW DATABASES LIKE 'golive'")" ]
+}
+
+golive_option() {
+  ddev mysql -N -B golive -e "SELECT option_value FROM wp_options WHERE option_name='$1'"
+}
+
+golive_checks() {
+  # Invalid input fails before the database is copied
+  ddev mysql -e "DROP DATABASE IF EXISTS golive" >/dev/null
+  run ddev wpdev golive example.test 999
+  assert_failure
+  assert_output --partial "User ID 999 does not exist"
+  run golive_db_exists
+  assert_failure
+  run ddev wpdev golive "ftp://example.test" 1
+  assert_failure
+  assert_output --partial "Unsupported scheme"
+  run ddev wpdev golive intranet 1
+  assert_failure
+  assert_output --partial "Could not parse"
+  run golive_db_exists
+  assert_failure
+
+  # A bare host is treated as https; devadmin is removed from the copy only
+  run ddev wpdev golive example.test 1
+  assert_success
+  run golive_option siteurl
+  assert_output "https://example.test"
+  run ddev mysql -N -B golive -e "SELECT COUNT(*) FROM wp_users WHERE user_login='devadmin'"
+  assert_output "0"
+  run ddev wp user get devadmin --field=user_login
+  assert_success
+  assert_output "devadmin"
+
+  # The scheme is case-insensitive; http rewrites https links to http
+  run ddev wpdev golive "HTTP://example.test/" 1
+  assert_success
+  run golive_option siteurl
+  assert_output "http://example.test"
+
+  # dbsync golive exports the copy and drops it, also when the preparation fails
+  run ddev dbsync golive example.test 1
+  assert_success
+  assert_output --partial "Go-live database:"
+  run golive_db_exists
+  assert_failure
+  run ddev dbsync golive intranet 1
+  assert_failure
+  assert_output --partial "Go-live preparation failed"
+  run golive_db_exists
+  assert_failure
+}
+
 teardown() {
   set -eu -o pipefail
   ddev delete -Oy "${PROJNAME}" >/dev/null 2>&1
@@ -250,6 +305,7 @@ teardown() {
   health_checks
   # Not part of health_checks: the release test runs them against the published version.
   edit_detection_checks
+  golive_checks
 }
 
 # bats test_tags=release

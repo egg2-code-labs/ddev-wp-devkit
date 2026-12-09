@@ -88,6 +88,8 @@ ddev dbsync init <dump>          # first import from production: rewrite URLs + 
 ddev dbsync golive <url> <id>    # production export: reassign devadmin's content to <id>, delete devadmin, rewrite URLs back
 ```
 
+`golive` takes a full URL (`https://example.com`, `http://example.com/blog`) or a bare host (`example.com`), which is treated as `https://`. Pass `http://` explicitly for a site without TLS. The URL and the user ID are checked before the database is copied; if the preparation fails, the `golive` copy is dropped and the local database stays unchanged.
+
 Setup: set `WPDEV_DB_REMOTE=<rclone-remote>:` in `.ddev/.env`; every developer creates an rclone remote with that name (`rclone config create <name> drive scope=drive root_folder_id=<folder-id>`). Alternatively use a local folder in `.ddev/.env.local`. The git hooks are activated on `ddev start` via `core.hooksPath`; if it is already set to something else, it is left unchanged.
 
 Skip the hook once: `WPDEV_DB_SKIP=1 git commit ...`
