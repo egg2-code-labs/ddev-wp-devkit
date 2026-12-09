@@ -44,9 +44,11 @@ detect_prefix() {
   echo "wp_"
 }
 
-# Prints "scheme host path" for a URL; path without trailing slash ("" for root).
+# Prints "scheme|host|path" for a URL; path without trailing slash ("" for root),
+# host "" if the URL has none. Read it with: IFS='|' read -r scheme host path
+# ("|" keeps empty fields in place, whitespace as separator would collapse them).
 parse_url() {
-  php -r '$u = parse_url($argv[1]); $h = $u["host"] . (isset($u["port"]) ? ":" . $u["port"] : ""); echo ($u["scheme"] ?? "https") . " " . $h . " " . rtrim($u["path"] ?? "", "/");' "$1"
+  php -r '$u = parse_url($argv[1]) ?: []; $h = ($u["host"] ?? "") . (isset($u["port"]) ? ":" . $u["port"] : ""); echo strtolower($u["scheme"] ?? "https") . "|" . $h . "|" . rtrim($u["path"] ?? "", "/");' "$1"
 }
 
 cmd_setup() {
@@ -96,8 +98,8 @@ cmd_prepare() {
   old_url="${old_url%/}"
   [ -n "${old_url}" ] || die "Could not read 'home' from ${p}options."
 
-  read -r old_scheme old_host old_path <<< "$(parse_url "${old_url}")"
-  read -r new_scheme new_host new_path <<< "$(parse_url "${NEW_URL}")"
+  IFS='|' read -r old_scheme old_host old_path <<< "$(parse_url "${old_url}")"
+  IFS='|' read -r new_scheme new_host new_path <<< "$(parse_url "${NEW_URL}")"
   [ -n "${old_host}" ] || die "Could not parse '${old_url}' (option 'home' in the database)."
 
   if [ "${old_host}${old_path}" = "${new_host}${new_path}" ]; then
@@ -317,17 +319,30 @@ cmd_golive() {
   local prod_url="${1%/}" reassign="${2:-}"
   local user="${WPDEV_ADMIN_USER:-devadmin}"
   [ -n "${prod_url}" ] && [[ "${reassign}" =~ ^[0-9]+$ ]] || die "Usage: wpdev golive <production-url> <user-id>"
-  case "${prod_url}" in
-    http://*|https://*) ;;
-    *) prod_url="https://${prod_url}" ;; # bare host: assume https
-  esac
+  # Bare host ("example.com", "//example.com"): assume https. The scheme is
+  # matched case-insensitively and lowercased; only http and https are accepted.
+  if [[ "${prod_url}" == *://* ]]; then
+    local scheme="${prod_url%%://*}"
+    scheme="${scheme,,}"
+    [[ "${scheme}" =~ ^https?$ ]] || die "Unsupported scheme in '${prod_url}' (use http:// or https://)."
+    prod_url="${scheme}://${prod_url#*://}"
+  else
+    prod_url="https://${prod_url#//}"
+  fi
   local p
   p="$(detect_prefix)"
 
-  # Validate both URLs before touching any data.
-  read -r _ old_host old_path <<< "$(parse_url "${NEW_URL}")"
-  read -r new_scheme new_host new_path <<< "$(parse_url "${prod_url}")"
-  [ -n "${new_host}" ] || die "Could not parse '${prod_url}'."
+  # Validate the URLs and the users on the local database, before any data is copied.
+  local old_host old_path new_scheme new_host new_path
+  IFS='|' read -r _ old_host old_path <<< "$(parse_url "${NEW_URL}")"
+  IFS='|' read -r new_scheme new_host new_path <<< "$(parse_url "${prod_url}")"
+  [ -n "${old_host}" ] || die "Could not parse the local URL '${NEW_URL}'."
+  [[ "${new_host}" =~ ^([A-Za-z0-9-]+\.)+[A-Za-z0-9-]+(:[0-9]+)?$ ]] || die "Could not parse '${prod_url}'."
+
+  [ -n "$(sql "SELECT ID FROM \`${p}users\` WHERE ID=${reassign}")" ] || die "User ID ${reassign} does not exist."
+  local dev_id
+  dev_id="$(sql "SELECT ID FROM \`${p}users\` WHERE user_login='$(sql_escape "${user}")'")"
+  [ "${dev_id}" != "${reassign}" ] || die "Cannot reassign content to '${user}' itself."
 
   info "Copying database to 'golive' ..."
   mysql -uroot -proot -e "DROP DATABASE IF EXISTS golive; CREATE DATABASE golive; GRANT ALL ON golive.* TO 'db'@'%';"
@@ -336,12 +351,7 @@ cmd_golive() {
   gsql() { mysql -uroot -proot -N -B golive -e "$1"; }
   gwp() { WPDEV_DB_NAME=golive wpcli "$@"; }
 
-  [ -n "$(gsql "SELECT ID FROM \`${p}users\` WHERE ID=${reassign}")" ] || die "User ID ${reassign} does not exist."
-
-  local dev_id
-  dev_id="$(gsql "SELECT ID FROM \`${p}users\` WHERE user_login='$(sql_escape "${user}")'")"
   if [ -n "${dev_id}" ]; then
-    [ "${dev_id}" != "${reassign}" ] || die "Cannot reassign content to '${user}' itself."
     info "Reassigning content of '${user}' (ID ${dev_id}) to user ID ${reassign} ..."
     local t
     for t in $(gsql "SELECT table_name FROM information_schema.columns WHERE table_schema='golive' AND column_name='post_author'"); do

@@ -2,7 +2,7 @@
 #ddev-generated
 ## Description: Share the WordPress database via a remote folder (Google Drive via rclone), pointer in git
 ## Usage: dbsync [status|pull|push|mark-dirty|resolve|init|golive|install-hooks] [args]
-## Example: "ddev dbsync status"\n"ddev dbsync pull"\n"ddev dbsync push"\n"ddev dbsync init ~/Downloads/prod.sql.gz"\n"ddev dbsync golive https://example.com 1"
+## Example: "ddev dbsync status"\n"ddev dbsync pull"\n"ddev dbsync push"\n"ddev dbsync init ~/Downloads/prod.sql.gz"\n"ddev dbsync golive example.com 1"
 ## ProjectTypes: wordpress
 
 set -euo pipefail
@@ -484,7 +484,11 @@ cmd_golive() {
     ddev_running || die "DDEV is not running."
     local out="${CACHE_DIR}/golive_$(date +%Y%m%d-%H%M%S).sql.gz"
     mkdir -p "${CACHE_DIR}"
-    ddev wpdev golive "${url}" "${reassign}"
+    if ! ddev wpdev golive "${url}" "${reassign}"; then
+        # Do not leave a half-prepared copy behind.
+        ddev mysql -uroot -proot -e "DROP DATABASE IF EXISTS golive" >/dev/null 2>&1 || true
+        die "Go-live preparation failed. Your local database is unchanged."
+    fi
     ddev export-db --database=golive --gzip --file="${out}" >/dev/null
     ddev mysql -uroot -proot -e "DROP DATABASE golive" >/dev/null
     info "Go-live database: ${out}"
@@ -533,7 +537,7 @@ install-hooks)
     echo "  mark-dirty [note]   Record a change wp-devkit cannot see (direct SQL), exported on next commit"
     echo "  resolve ours|theirs   Resolve a merge conflict in ${POINTER_REL}"
     echo "  init <dump>     First import of a production dump (URL rewrite + local admin)"
-    echo "  golive <url> <user-id>   Build the production database export"
+    echo "  golive <url> <user-id>   Build the production database export (bare host = https)"
     echo "  install-hooks   Set core.hooksPath (runs on ddev start)"
     ;;
 *) die "Unknown command '$1'. See 'ddev dbsync help'." ;;
